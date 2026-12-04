@@ -1,0 +1,3 @@
+Notas ficticias del nodo 1
+Reunión de diseño: separar red, archivos e interfaz.
+Árbol, niño, acción (prueba UTF-8).
