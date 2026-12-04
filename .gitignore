@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.parcial
+# archivos descargados durante las demostraciones
+nodo*/descargas/*
+!nodo*/descargas/.gitkeep

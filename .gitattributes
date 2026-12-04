@@ -1,0 +1,5 @@
+# Los archivos de muestra se transfieren y comparan byte a byte:
+# evitar que Git convierta saltos de línea (CRLF) en Windows.
+nodo1/compartidos/** -text
+nodo2/compartidos/** -text
+*.py text eol=lf
