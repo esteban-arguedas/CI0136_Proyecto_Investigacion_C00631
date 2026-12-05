@@ -1,0 +1,197 @@
+# CI-0136 · Tarea programada individual · Variante B: Compartidor de archivos P2P
+
+**Carné:** C00631 · **Variante:** B (0+0+6+3+1 = 10; 10 % 3 = 1 → B)
+**Personalización:** puerto base = 12000 + 10 × 10 = **12100**. El nodo 1 usa el **12100** y el nodo 2 el **12101**.
+El valor se calcula en `p2p/config.py` a partir de `CARNE`, así que cambiar el carné cambia los puertos que se usan.
+
+Un mismo programa, `nodo.py`, se ejecuta en dos terminales. Cada nodo escucha por TCP en su puerto y, al mismo tiempo, ofrece un menú para listar y descargar archivos del otro nodo. Los archivos viajan por sockets TCP en `localhost`; nunca se copian directamente de una carpeta a la otra.
+
+---
+
+## 1. Entorno y dependencias
+
+- Probado con **Python 3.13** en **Linux**. Requiere Python **3.11 o posterior** (en Windows o macOS funciona igual).
+- Solo usa la **biblioteca estándar**: `socket`, `threading`, `json`, `pathlib`, `argparse`, `hashlib`, `unittest`. No hay nada que instalar.
+- En Windows, use `python` (o `py`) en lugar de `python3` en todos los comandos.
+
+## 2. Ejecución
+
+Todo se ejecuta **desde la raíz del repositorio**. Abra **dos terminales** (CMD, PowerShell o bash) en ese orden:
+
+| Terminal | Comando | Escucha en | Habla con |
+|---|---|---|---|
+| 1 (primero) | `python nodo.py --id 1` | 12100 | 12101 |
+| 2 (después) | `python nodo.py --id 2` | 12101 | 12100 |
+
+Es equivalente escribir los puertos de forma explícita:
+
+```
+python nodo.py --id 1 --puerto 12100 --remoto 12101
+python nodo.py --id 2 --puerto 12101 --remoto 12100
+```
+
+Argumentos:
+
+| Argumento | Significado | Valor por defecto |
+|---|---|---|
+| `--id` | Identificador del nodo (obligatorio) | — |
+| `--puerto` | Puerto TCP propio | 12100 (id 1) / 12101 (id 2) |
+| `--remoto` | Puerto del otro nodo | 12101 (id 1) / 12100 (id 2) |
+| `--dir` | Carpeta del nodo | `nodo<ID>/` |
+| `--timeout` | Timeout de conexión y lectura, en segundos | 5 |
+
+**Si los puertos están ocupados**, el nodo lo indica y termina. Use otros, por ejemplo `--puerto 13000 --remoto 13001` y `--puerto 13001 --remoto 13000`.
+
+Al iniciar, cada nodo muestra el carné, la variante, su ID, sus puertos y los archivos de su carpeta compartida. Este es el menú:
+
+```
+1. Listar archivos locales compartidos
+2. Listar archivos remotos
+3. Descargar archivo remoto   (se elige por número o por nombre)
+4. Salir
+```
+
+## 3. Datos de ejemplo
+
+Los archivos de muestra son ficticios y vienen incluidos. No hay que preparar nada:
+
+```
+nodo1/compartidos/  notas.txt (121 B, UTF-8)   saludo.txt (22 B)   degradado.png (454 B, binario)
+nodo2/compartidos/  datos.bin (20 256 B, binario)   inventario.csv (56 B)
+nodo1/descargas/    (vacía)
+nodo2/descargas/    (vacía)
+```
+
+Si las carpetas no existen, el nodo las crea al iniciar. Lo que se descarga queda en `nodoX/descargas/`, y Git ignora esa carpeta.
+
+## 4. Guion de comprobación
+
+Con los dos nodos activos (sección 2):
+
+**Caso normal: listar y descargar en ambos sentidos**
+
+| Dónde | Escribir | Resultado esperado |
+|---|---|---|
+| Terminal 1 | `2` | Lista remota: `1. datos.bin`, `2. inventario.csv` |
+| Terminal 1 | `3`, luego `1` | `OBTENER datos.bin \| 20256 bytes recibidos \| OK`, la ruta donde se guardó y el SHA-256 |
+| Terminal 2 | (sin escribir nada) | Aparece el registro `Nodo 2 -> Nodo 1 \| OBTENER datos.bin \| 20256 bytes enviados \| OK` |
+| Terminal 2 | `3`, luego `degradado.png` | `454 bytes recibidos \| OK`. El archivo queda en `nodo2/descargas/` |
+
+Para verificar la integridad, abra una tercera terminal en la raíz:
+
+```
+python verificar.py nodo2/compartidos/datos.bin nodo1/descargas/datos.bin
+python verificar.py nodo1/compartidos/degradado.png nodo2/descargas/degradado.png
+```
+
+Resultado esperado: los dos SHA-256 son iguales y se imprime `RESULTADO: IDÉNTICOS`. Además, `degradado.png` se puede abrir como imagen.
+
+**Caso límite: archivo que ya existe**
+
+Descargue otra vez `datos.bin` en la terminal 1. **No se sobrescribe**: se guarda como `datos (1).bin`. Las pruebas automatizadas cubren además un archivo vacío, uno de exactamente 64 KiB, uno de 64 KiB + 1 (que se rechaza) y ocho descargas concurrentes.
+
+**Casos de error**
+
+| Escribir (terminal 1) | Resultado esperado |
+|---|---|
+| `3`, luego `no_existe.txt` | `El nodo remoto respondió ERROR: no existe el archivo compartido: no_existe.txt`. El nodo 2 registra el ERROR |
+| `3`, luego `../archivo.txt` | `Nombre rechazado localmente: nombre no permitido: '../archivo.txt'`. El servidor también lo rechaza si alguien envía la solicitud sin pasar por el cliente (ver pruebas) |
+| Cierre el nodo 2 con `4` y luego escriba `2` en la terminal 1 | `Error de comunicación: no se pudo conectar con 127.0.0.1:12101 (...)`. Responde de inmediato o como máximo en el timeout, y el menú sigue disponible |
+
+## 5. Pruebas automatizadas
+
+```
+python -m unittest discover -s tests -v
+```
+
+No hace falta levantar ningún nodo a mano. Cada prueba crea dos servidores reales en hilos, con **puertos libres asignados por el sistema** (puerto 0) y **carpetas temporales** que se borran al terminar. Por eso las pruebas no chocan con una demostración abierta. Son 18 pruebas y tardan menos de un segundo.
+
+| Categoría (consigna) | Clase de prueba | Qué se verifica con `assert` |
+|---|---|---|
+| (1) Funcionamiento normal | `PruebasFuncionamientoNormal` | Listado remoto en ambos sentidos (sin subcarpetas), descarga 1→2 y 2→1, cálculo del puerto base |
+| (2) Caso límite / saturación | `PruebasCasosLimite` | Archivo vacío y de 64 KiB exactos, rechazo de 64 KiB + 1, 8 descargas concurrentes, no sobrescritura |
+| (3) Error controlado | `PruebasErrores` | Archivo inexistente; `../archivo.txt`, `..\archivo.txt`, rutas absolutas y nombres no texto (en servidor y en cliente); comando desconocido y JSON mal formado (el servidor sigue atendiendo); nodo no disponible; nodo que no responde (timeout acotado) |
+| (4) Integridad de bytes | `PruebasIntegridad` | Binarios con los 256 valores de byte, `\n` y nulos en ambos sentidos; **lecturas parciales** (servidor falso que envía byte a byte); cabecera y datos en el mismo bloque; desconexión a mitad de la transferencia (sin archivo a medias); SHA-256 que no coincide |
+
+## 6. Finalizar y repetir desde cero
+
+- Para cerrar un nodo, use la opción `4` (o `Ctrl+C`). El servidor se detiene y el puerto queda libre.
+- Para repetir la demostración desde un estado limpio, borre el contenido de `nodo1/descargas/` y `nodo2/descargas/` (conserve `.gitkeep`). En bash: `rm -f nodo*/descargas/*.*`. En CMD: `del /q nodo1\descargas\*.* nodo2\descargas\*.*`. También sirve `git clean -fdX nodo1/descargas nodo2/descargas`.
+- Si un proceso quedó colgado y ocupa el puerto, ciérrelo desde su terminal. Si no, búsquelo con `netstat -ano | findstr 12100` (Windows) o `lsof -i :12100` (Linux/macOS) y termine ese PID.
+
+## 7. Arquitectura, diseño, limitaciones y uso de IA
+
+### Diagrama
+
+```
+      Nodo 1 (proceso / terminal 1)                    Nodo 2 (proceso / terminal 2)
+ ┌───────────────────────────────────┐            ┌───────────────────────────────────┐
+ │  Menu (nodo.py)                   │            │  Menu (nodo.py)                   │
+ │    │                              │            │    │                              │
+ │    ▼                              │  LISTAR /  │    ▼                              │
+ │  ClienteNodo ─────────────────────┼─ OBTENER ─►│  ServidorNodo (hilo :12101)       │
+ │    │                              │    TCP     │    │                              │
+ │    ▼                              │            │    ▼                              │
+ │  CarpetaDescargas  (descargas/)   │            │  CarpetaCompartida (compartidos/) │
+ │                                   │            │                                   │
+ │  ServidorNodo (hilo :12100) ◄─────┼────────────┼─ ClienteNodo                      │
+ │    ▼                              │    TCP     │                                   │
+ │  CarpetaCompartida (compartidos/) │            │  CarpetaDescargas  (descargas/)   │
+ └───────────────────────────────────┘            └───────────────────────────────────┘
+   Cliente y servidor usan p2p/protocolo.py (CanalTCP: JSON por línea + N bytes exactos)
+   y p2p/almacen.py (validación de nombres y acceso a carpetas). El mismo código corre en ambos.
+```
+
+### Responsabilidades por módulo
+
+| Módulo | Responsabilidad | No sabe de… |
+|---|---|---|
+| `nodo.py` | Argumentos, menú y mensajes para el usuario | sockets o formato del protocolo |
+| `p2p/cliente.py` | Pedir LISTAR/OBTENER al nodo remoto y traducir los fallos en excepciones con nombre | consola o carpetas |
+| `p2p/servidor.py` | Escuchar en un hilo, atender cada conexión en otro hilo, responder y registrar | menús |
+| `p2p/protocolo.py` | Enmarcado de mensajes: JSON terminado en `\n` y lectura de exactamente N bytes | archivos o comandos concretos |
+| `p2p/almacen.py` | Validar nombres, leer de `compartidos/` y guardar en `descargas/` sin sobrescribir | red |
+| `p2p/config.py` | Carné, puerto base derivado y límites | — |
+
+### Protocolo
+
+Cada mensaje de control es una línea JSON en UTF-8 terminada en `\n`.
+
+| Solicitud | Respuesta correcta | Respuesta de error |
+|---|---|---|
+| `{"comando":"LISTAR","origen":"1"}` | `{"estado":"OK","archivos":["datos.bin","inventario.csv"]}` | `{"estado":"ERROR","mensaje":"..."}` |
+| `{"comando":"OBTENER","archivo":"datos.bin","origen":"1"}` | `{"estado":"OK","tamano":20256,"sha256":"f8d4…"}` seguido de **exactamente 20256 bytes** | `{"estado":"ERROR","mensaje":"no existe…"}` (sin contenido) |
+
+El protocolo usa una conexión por solicitud: el cliente conecta, envía una línea, lee la respuesta y cierra. El campo `origen` solo sirve para los mensajes de registro. Un comando desconocido o un JSON inválido producen `ERROR`. Una cabecera de más de 4096 bytes sin `\n` se rechaza.
+
+**Lecturas parciales.** TCP es un flujo de bytes: un `recv()` puede traer media cabecera, o la cabecera junto con el inicio del archivo. Por eso `CanalTCP` mantiene un búfer propio. `leer_linea()` corta en el primer `\n` y **conserva en el búfer los bytes que sobran**, y `leer_exacto(n)` sigue llamando a `recv()` hasta reunir `n` bytes. Si la conexión se cierra antes de completar, informa cuántos bytes llegaron (por ejemplo `10 de 1000`).
+
+**Integridad.** La cabecera incluye el SHA-256 del archivo y el cliente lo recalcula antes de guardar. El archivo se escribe primero como `.parcial` y después se renombra con `os.replace`, así que un fallo nunca deja un archivo incompleto con el nombre final.
+
+**Seguridad de la carpeta.** El nombre se valida **en el servidor** (la defensa real) y también en el cliente (para dar un mensaje temprano). Se rechazan `..`, `/`, `\`, `:`, rutas absolutas, nombres vacíos o que no sean texto, y caracteres reservados de Windows. Después se resuelve la ruta y se exige que su carpeta padre sea exactamente `compartidos/`. Tampoco se sirven enlaces simbólicos ni subcarpetas, y el tamaño máximo es de 64 KiB.
+
+**Errores y timeouts.** El cliente usa un timeout de conexión y de lectura de 5 s, configurable con `--timeout`. El servidor aplica el mismo timeout a cada conexión. Un nodo caído, un nodo mudo, una desconexión o un JSON inválido producen un mensaje claro y el menú sigue funcionando. Un error en una conexión no afecta al servidor ni a otras conexiones.
+
+### Decisión de diseño justificada: separar la red del almacenamiento (alta cohesión, bajo acoplamiento)
+
+Las reglas de qué archivo se puede compartir y cómo se guarda una descarga se concentraron en `almacen.py`, y el enmarcado de bytes en `protocolo.py`. Ni el servidor ni el cliente manipulan rutas, y ninguno conoce el formato del búfer TCP.
+
+- **Problema que resuelve.** La protección contra `../` es crítica. Si estuviera repartida entre el menú, el cliente y el servidor, bastaría con olvidarla en un lugar para abrir un agujero. Con una sola función, `validar_nombre`, y un solo punto de lectura, `CarpetaCompartida.ruta_segura`, hay una única regla que probar.
+- **GRASP «Experto en información».** `CarpetaCompartida` conoce la carpeta, así que ella decide qué archivos pertenecen a la carpeta. `CanalTCP` tiene el búfer, así que él decide dónde termina una cabecera.
+- **Bajo acoplamiento.** `ServidorNodo` recibe la `CarpetaCompartida` y la función `log` por parámetro, y el puerto puede ser 0. Por eso las pruebas pueden levantar nodos con carpetas temporales y puertos libres sin modificar el código. También se pueden simular servidores defectuosos (byte a byte, cortes, SHA erróneo) contra el `ClienteNodo` real.
+- **Contra qué se evaluó.** Una alternativa más corta era `sock.makefile()` con `readline()` y `read(n)`. Se prefirió un búfer explícito porque deja visible y probable el manejo de lecturas parciales que pide B5.
+
+No se introdujeron patrones GoF. No hacían falta para resolver el problema.
+
+### Limitaciones conocidas
+
+- Solo comunica dos nodos fijos en `localhost`. No hay descubrimiento, cifrado ni autenticación (fuera del alcance de la consigna).
+- El límite es de 64 KiB por archivo. El archivo completo se carga en memoria, lo cual es aceptable para ese tamaño.
+- Por precaución, se rechaza cualquier nombre que contenga `..`, incluso si es inofensivo como `a..b.txt`.
+- No se comparten archivos ocultos (que empiezan con `.`) ni subcarpetas.
+- El servidor crea un hilo por conexión sin límite. Es suficiente para dos nodos, pero no para una carga alta.
+- Si un mensaje del servidor aparece mientras se escribe en el menú, el texto puede verse intercalado en la consola. Solo afecta la presentación, no el funcionamiento.
+
+### Uso de herramientas de IA
+
+Se usó **Claude (Anthropic)** como apoyo para proponer una guia para la estructura del repo (o sea, donde poner cada archivo), los .txt y este README a partir del enunciado.
